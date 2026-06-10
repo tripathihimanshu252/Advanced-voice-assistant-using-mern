@@ -4,6 +4,7 @@ function Voice() {
   const [listening, setListening] = useState(false);
   const [starting, setStarting] = useState(false); // guard against double-starts
   const [transcript, setTranscript] = useState("");
+  const [micBlockedNotice, setMicBlockedNotice] = useState("");
   const recognitionRef = useRef(null);
 
   useEffect(() => {
@@ -16,7 +17,7 @@ function Voice() {
           r.onresult = null;
           r.onerror = null;
           if (typeof r.stop === "function") r.stop();
-        } catch (e) {
+        } catch {
           /* ignore cleanup errors */
         }
         recognitionRef.current = null;
@@ -33,10 +34,10 @@ function Voice() {
       r.onerror = null;
       try {
         if (typeof r.stop === "function") r.stop();
-      } catch (e) {
+      } catch {
         try {
           if (typeof r.abort === "function") r.abort();
-        } catch (e2) {
+        } catch {
           /* ignore */
         }
       }
@@ -44,6 +45,16 @@ function Voice() {
     }
     setListening(false);
     setStarting(false);
+  };
+
+  const requestMicPermission = async () => {
+    try {
+      await navigator.mediaDevices.getUserMedia({ audio: true });
+      setMicBlockedNotice("");
+      setTranscript("");
+    } catch (err) {
+      setMicBlockedNotice("Microphone permission denied: " + (err?.name || err?.message || err));
+    }
   };
 
   const startListening = async () => {
@@ -57,14 +68,16 @@ function Voice() {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           stream.getTracks().forEach((t) => t.stop());
-          console.warn(
-            "SpeechRecognition not available. Try Chrome or Edge with Web Speech API."
+          setMicBlockedNotice(
+            "SpeechRecognition not available. Use Chrome or Edge, or enable the Web Speech API."
           );
         } catch (err) {
-          console.warn("Microphone permission denied or not available:", err.message);
+          setMicBlockedNotice(
+            "Microphone permission denied or not available: " + (err?.message || err?.name || err)
+          );
         }
       } else {
-        console.warn("Browser does not support the Web Speech API or getUserMedia.");
+        setMicBlockedNotice("Browser does not support the Web Speech API or getUserMedia.");
       }
       setStarting(false);
       return;
@@ -76,10 +89,10 @@ function Voice() {
         try {
           recognitionRef.current.onend = null;
           if (typeof recognitionRef.current.stop === "function") recognitionRef.current.stop();
-        } catch (e) {
+        } catch {
           try {
             if (typeof recognitionRef.current.abort === "function") recognitionRef.current.abort();
-          } catch (e2) {
+          } catch {
             /* ignore */
           }
         }
@@ -118,9 +131,15 @@ function Voice() {
       recognition.onerror = (event) => {
         console.error("SpeechRecognition error:", event.error || event);
         // If an unrecoverable error occurs, stop the instance
+        // show a helpful message for permission-related errors
+        if (event && (event.error === "not-allowed" || event.error === "service-not-allowed")) {
+          setMicBlockedNotice(
+            "Speech recognition permission denied. Allow microphone in browser settings (click the lock icon → Site settings → Allow microphone), then reload the page."
+          );
+        }
         try {
           if (typeof recognition.stop === "function") recognition.stop();
-        } catch (e) {
+        } catch {
           /* ignore */
         }
       };
@@ -132,6 +151,11 @@ function Voice() {
       recognition.start();
     } catch (err) {
       console.error("startListening failed:", err);
+      if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
+        setMicBlockedNotice(
+          "Microphone permission denied. Click the lock icon in the address bar → Site settings → Allow Microphone, then reload the page."
+        );
+      }
       setStarting(false);
       setListening(false);
     }
@@ -177,6 +201,17 @@ function Voice() {
 
   return (
     <div className="voice-widget">
+      {micBlockedNotice && (
+        <div className="w-full max-w-md mb-4 p-3 rounded bg-red-700 text-white">
+          <div className="font-semibold">Microphone issue</div>
+          <div className="text-sm mt-1">{micBlockedNotice}</div>
+          <div className="text-xs mt-2">To allow: click the lock icon in the address bar → Site settings → Allow Microphone → Reload the page.</div>
+          <div className="mt-3 flex gap-3">
+            <button onClick={() => setMicBlockedNotice("")} className="px-3 py-1 bg-white text-black rounded">Dismiss</button>
+            <button onClick={requestMicPermission} className="px-3 py-1 bg-white/90 text-black rounded">Request permission</button>
+          </div>
+        </div>
+      )}
       <div className="controls">
         <button
           onClick={toggle}
